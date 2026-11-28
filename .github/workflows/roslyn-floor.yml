@@ -29,6 +29,13 @@ name: Roslyn floor
 # The Renovate preset in this repository keeps Microsoft.CodeAnalysis.CSharp and
 # Microsoft.CodeAnalysis.Common below 5.1 in src/, so this check fails only on a
 # hand-made raise. Raise max-version only together with the documented minimum SDK.
+#
+# A consumer also loads every generator in the dependency graph of a package, not only
+# the package's own. Mediator 7.0.1 passed the first check, yet its bridges pulled in
+# Authorization 2.3.1 and Cache 1.3.5, whose generators reference Roslyn 5.9, so a
+# .NET 10 consumer of Mediator.Authorization got CS9057. The second check restores one
+# net10.0 consumer of each packed package, local packages first and nuget.org for the
+# rest, and scans every analyzer DLL in the restored graph.
 
 on:
   workflow_call:
@@ -108,6 +115,8 @@ jobs:
           using System.Reflection.PortableExecutable;
 
           var max = Version.Parse(Environment.GetEnvironmentVariable("MAX_VERSION")!);
+          var title = Environment.GetEnvironmentVariable("SCAN_TITLE") ?? "Roslyn floor";
+          var allowEmpty = Environment.GetEnvironmentVariable("ALLOW_EMPTY") == "1";
           var root = args[0];
           int checkedDlls = 0, failures = 0;
           var summary = new List<string>();
@@ -139,11 +148,11 @@ jobs:
           var summaryFile = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
           if (summaryFile is not null)
           {
-              var lines = new List<string> { "### Roslyn floor", "", $"Floor: Microsoft.CodeAnalysis {max}", "" };
+              var lines = new List<string> { $"### {title}", "", $"Floor: Microsoft.CodeAnalysis {max}", "" };
               if (summary.Count > 0) lines.AddRange(["| DLL | Roslyn | |", "|---|---|---|", .. summary]);
               File.AppendAllLines(summaryFile, lines);
           }
-          if (checkedDlls == 0)
+          if (checkedDlls == 0 && !allowEmpty)
           {
               // A gate that checks nothing must not read as coverage.
               Console.WriteLine("::error::no packed DLL references Microsoft.CodeAnalysis; this repository ships no generator or analyzer, so it should not call this workflow");
@@ -155,3 +164,98 @@ jobs:
 
           cd "$work/scan"
           dotnet run scan.cs -- "$work/extracted"
+
+      - name: Check generators in the dependency graph
+        env:
+          MAX_VERSION: ${{ inputs.max-version }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/roslyn-floor"
+          feed="$RUNNER_TEMP/packages"
+          graph="$work/graph"
+          rm -rf "$graph" "$work/transitive"
+          mkdir -p "$graph" "$work/transitive"
+
+          # Writes a nuget.config that takes the packed IDs from the local folder only and
+          # everything else from nuget.org, and one net10.0 consumer per packed package.
+          # Packages that are not NuGet dependencies, such as templates and tools, are skipped.
+          python3 - "$feed" "$graph" <<'EOF'
+          import pathlib, re, sys, zipfile
+          from xml.etree import ElementTree as ET
+          from xml.sax.saxutils import escape
+          feed, graph = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          packed = []
+          for nupkg in sorted(feed.glob('*.nupkg')):
+              with zipfile.ZipFile(nupkg) as z:
+                  name = next(n for n in z.namelist() if n.endswith('.nuspec') and '/' not in n)
+                  root = ET.fromstring(z.read(name))
+              def find(tag):
+                  return [e for e in root.iter() if e.tag.split('}')[-1] == tag]
+              pid = find('id')[0].text
+              ver = find('version')[0].text
+              types = [t.get('name') for t in find('packageType')]
+              packed.append(pid)
+              if any(t not in ('Dependency', None) for t in types):
+                  print(f'skip {pid}: package type {", ".join(types)}')
+                  continue
+              d = graph / 'consumers' / pid
+              d.mkdir(parents=True)
+              (d / 'c.csproj').write_text(
+                  '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>'
+                  '</PropertyGroup><ItemGroup>'
+                  f'<PackageReference Include="{escape(pid)}" Version="[{escape(ver)}]" />'
+                  '</ItemGroup></Project>\n')
+          patterns = ''.join(f'<package pattern="{escape(p)}" />' for p in packed)
+          (graph / 'nuget.config').write_text(
+              '<configuration><packageSources><clear />'
+              f'<add key="local" value="{escape(str(feed))}" />'
+              '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />'
+              '</packageSources><packageSourceMapping>'
+              f'<packageSource key="local">{patterns}</packageSource>'
+              '<packageSource key="nuget.org"><package pattern="*" /></packageSource>'
+              '</packageSourceMapping></configuration>\n')
+          (graph / 'packed.txt').write_text('\n'.join(p.lower() for p in packed) + '\n')
+          EOF
+
+          [ -d "$graph/consumers" ] || { echo "No packed package to restore."; exit 0; }
+          failed=0
+          for d in "$graph"/consumers/*/; do
+            pid=$(basename "$d")
+            if ! dotnet restore "$d/c.csproj" --configfile "$graph/nuget.config" --packages "$graph/nuget-packages" > "$d/restore.log" 2>&1; then
+              echo "::error::a net10.0 consumer of $pid does not restore"
+              grep -E 'error' "$d/restore.log" | head -5 || tail -5 "$d/restore.log"
+              failed=1
+            fi
+          done
+          [ "$failed" -eq 0 ] || exit 1
+
+          # Copies the analyzer DLLs that each consumer gets from packages built elsewhere into
+          # transitive/<packed package>/<dependency>/. The packed packages' own DLLs were checked
+          # above. A roslynX.Y folder above the floor is skipped: a compiler older than X.Y
+          # picks a lower folder of the same package instead.
+          python3 - "$graph" "$work/transitive" "$MAX_VERSION" <<'EOF'
+          import json, pathlib, re, shutil, sys
+          graph, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          floor = tuple(int(x) for x in sys.argv[3].split('.')[:2])
+          packed = set((graph / 'packed.txt').read_text().split())
+          for assets in sorted(graph.glob('consumers/*/obj/project.assets.json')):
+              consumer = assets.parent.parent.name
+              data = json.loads(assets.read_text())
+              folder = pathlib.Path(next(iter(data['packageFolders'])))
+              for lib, info in data['libraries'].items():
+                  if info.get('type') != 'package' or lib.split('/')[0].lower() in packed:
+                      continue
+                  for f in info.get('files', []):
+                      if not (f.startswith('analyzers/') and f.endswith('.dll')):
+                          continue
+                      m = re.search(r'/roslyn(\d+)\.(\d+)/', f)
+                      if m and (int(m.group(1)), int(m.group(2))) > floor:
+                          continue
+                      target = out / consumer / lib.replace('/', '.') / f
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      shutil.copyfile(folder / info['path'] / f, target)
+          EOF
+
+          cd "$work/scan"
+          SCAN_TITLE="Roslyn floor: generators in the dependency graph" ALLOW_EMPTY=1 \
+            dotnet run scan.cs -- "$work/transitive"
