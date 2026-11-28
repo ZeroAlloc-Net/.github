@@ -186,6 +186,9 @@ jobs:
           feed, graph = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
           packed = []
           for nupkg in sorted(feed.glob('*.nupkg')):
+              # A legacy symbols package repeats the ID of the package it belongs to.
+              if nupkg.name.endswith('.symbols.nupkg'):
+                  continue
               with zipfile.ZipFile(nupkg) as z:
                   name = next(n for n in z.namelist() if n.endswith('.nuspec') and '/' not in n)
                   root = ET.fromstring(z.read(name))
@@ -232,11 +235,15 @@ jobs:
           # Copies the analyzer DLLs that each consumer gets from packages built elsewhere into
           # transitive/<packed package>/<dependency>/. The packed packages' own DLLs were checked
           # above. A roslynX.Y folder above the floor is skipped: a compiler older than X.Y
-          # picks a lower folder of the same package instead.
+          # picks a lower folder of the same package instead. The SDK reads the folder version
+          # in full, as in roslyn4.8 or roslyn5.9.0, and matches the .dll extension in any case.
           python3 - "$graph" "$work/transitive" "$MAX_VERSION" <<'EOF'
           import json, pathlib, re, shutil, sys
           graph, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-          floor = tuple(int(x) for x in sys.argv[3].split('.')[:2])
+          def version(text):
+              parts = [int(x) for x in text.split('.')]
+              return tuple(parts + [0] * (4 - len(parts)))
+          floor = version(sys.argv[3])
           packed = set((graph / 'packed.txt').read_text().split())
           for assets in sorted(graph.glob('consumers/*/obj/project.assets.json')):
               consumer = assets.parent.parent.name
@@ -246,12 +253,13 @@ jobs:
                   if info.get('type') != 'package' or lib.split('/')[0].lower() in packed:
                       continue
                   for f in info.get('files', []):
-                      if not (f.startswith('analyzers/') and f.endswith('.dll')):
+                      if not (f.startswith('analyzers/') and f.lower().endswith('.dll')):
                           continue
-                      m = re.search(r'/roslyn(\d+)\.(\d+)/', f)
-                      if m and (int(m.group(1)), int(m.group(2))) > floor:
+                      m = re.search(r'/roslyn(\d+(?:\.\d+){1,3})/', f)
+                      if m and version(m.group(1)) > floor:
                           continue
-                      target = out / consumer / lib.replace('/', '.') / f
+                      # The scanner enumerates *.dll, so the copy gets a lowercase extension.
+                      target = out / consumer / lib.replace('/', '.') / (f[:-4] + '.dll')
                       target.parent.mkdir(parents=True, exist_ok=True)
                       shutil.copyfile(folder / info['path'] / f, target)
           EOF
