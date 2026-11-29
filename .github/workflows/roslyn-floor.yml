@@ -225,6 +225,18 @@ jobs:
           for d in "$graph"/consumers/*/; do
             pid=$(basename "$d")
             if ! dotnet restore "$d/c.csproj" --configfile "$graph/nuget.config" --packages "$graph/nuget-packages" > "$d/restore.log" 2>&1; then
+              # A package with no asset for net10.0, such as a net11.0-only sample the solution
+              # packs, cannot be consumed with a .NET 10 SDK at all, so the floor does not apply
+              # to it. It is skipped only when that is the sole restore error: any other one,
+              # including NU1202 on a dependency, fails the job.
+              root="NU1202: Package $pid "
+              errors=$(grep -E 'error NU[0-9]+' "$d/restore.log" | sort -u || true)
+              if [ -n "$errors" ] && ! grep -vF "$root" <<< "$errors" | grep -q . \
+                && grep -F "$root" <<< "$errors" | grep -qF "is not compatible with net10.0"; then
+                echo "skip $pid: not compatible with net10.0"
+                rm -rf "$d/obj"
+                continue
+              fi
               echo "::error::a net10.0 consumer of $pid does not restore"
               grep -E 'error' "$d/restore.log" | head -5 || tail -5 "$d/restore.log"
               failed=1
