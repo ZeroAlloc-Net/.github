@@ -245,10 +245,12 @@ jobs:
           python3 - "$graph" "$work/transitive" "$MAX_VERSION" <<'EOF'
           import json, pathlib, re, shutil, sys
           graph, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          # Orders like System.Version, as the SDK does: a missing component sorts below 0, so
+          # roslyn4.8 < roslyn4.8.0. The SDK's compiler version is Major.Minor, as in roslyn5.0.
           def version(text):
               parts = [int(x) for x in text.split('.')]
-              return tuple(parts + [0] * (4 - len(parts)))
-          floor = version(sys.argv[3])
+              return tuple(parts + [-1] * (4 - len(parts)))
+          floor = version('.'.join(sys.argv[3].split('.')[:2]))
           packed = set((graph / 'packed.txt').read_text().split())
           for assets in sorted(graph.glob('consumers/*/obj/project.assets.json')):
               consumer = assets.parent.parent.name
