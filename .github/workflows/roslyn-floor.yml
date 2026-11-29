@@ -237,6 +237,7 @@ jobs:
           # above. A roslynX.Y folder above the floor is skipped: a compiler older than X.Y
           # picks a lower folder of the same package instead. The SDK reads the folder version
           # in full, as in roslyn4.8 or roslyn5.9.0, and matches the .dll extension in any case.
+          # The consumer is C#, so a vb or fs language folder never loads and is skipped.
           python3 - "$graph" "$work/transitive" "$MAX_VERSION" <<'EOF'
           import json, pathlib, re, shutil, sys
           graph, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -254,6 +255,8 @@ jobs:
                       continue
                   for f in info.get('files', []):
                       if not (f.startswith('analyzers/') and f.lower().endswith('.dll')):
+                          continue
+                      if {'vb', 'fs'} & {part.lower() for part in f.split('/')[1:-1]}:
                           continue
                       m = re.search(r'/roslyn(\d+(?:\.\d+){1,3})/', f)
                       if m and version(m.group(1)) > floor:
