@@ -4,9 +4,9 @@ Every ZeroAlloc-Net library follows the [security policy of the product line](ht
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Report privately through GitHub: open the affected repository, go to the **Security** tab and choose **Report a vulnerability**.
+Please do not report a vulnerability in a public issue. Report it privately through GitHub: open the affected repository, go to the **Security** tab and choose **Report a vulnerability**.
 
-If the repository shows no **Report a vulnerability** button, open an issue there that asks for a private channel and contains no details of the vulnerability. The maintainer then turns on private reporting for that repository and replies on the issue.
+If the repository shows no **Report a vulnerability** button, open a public issue there only to ask for a private channel, and leave out every detail of the vulnerability. If the repository has issues turned off, open that issue in the [product-line repository](https://github.com/MarcelRoozekrans/product-line/issues) instead. The maintainer then turns on private reporting for the affected repository and replies on the issue.
 
 Include what you found, the affected package and version, and the steps to reproduce it.
 
