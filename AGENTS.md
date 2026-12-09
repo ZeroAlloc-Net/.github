@@ -6,6 +6,14 @@ promises, so the same mistakes are not made again. The sweep found no AOT breaks
 allocated on the hot path, and most of them had docs claiming 0 B. Search GitHub issues for "Found in the
 2026-10-11 org-wide" to see every finding.
 
+## 0. The product line
+
+The ZeroAlloc libraries are part of Marcel Roozekrans's .NET product line, and the other products build on them.
+The [product-line standards](https://github.com/MarcelRoozekrans/product-line/blob/main/standards.md) hold here
+too; this guide adds what is specific to the libraries. The product line's
+[catalog of building blocks](https://github.com/MarcelRoozekrans/product-line/blob/main/docs/zeroalloc.md) says which
+library a product uses for which need, so add a new library there.
+
 ## 1. Know your hot path
 
 The hot path is the operation a consumer runs repeatedly: `Send`, a cache hit, `Validate`, `Map`,
