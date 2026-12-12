@@ -16,14 +16,18 @@ name: Renovate approve
 # re-approves after Renovate rebases; a push by anyone else to a Renovate branch
 # gets no new approval and the PR waits for a human review.
 #
-# pull_request_target runs with the base repo's token. Nothing from the PR is
+# Triggered by pull_request, not pull_request_target: GitHub blocks
+# pull_request_target on public repositories by default since late 2026-11, so the
+# old trigger failed at startup. Renovate's branches live in the same
+# repository, so the pull_request run gets the write token declared below; a
+# fork PR gets a read-only token and is never approved. Nothing from the PR is
 # checked out or executed; the job only calls the reviews API.
 #
 # Needs the repo setting "Allow GitHub Actions to create and approve pull
 # requests" (Settings > Actions > General). Consume from a repo with:
 #
 #   on:
-#     pull_request_target:
+#     pull_request:
 #       types: [auto_merge_enabled, synchronize, reopened]
 #   permissions:
 #     contents: read
@@ -49,7 +53,7 @@ concurrency:
 jobs:
   approve:
     if: >-
-      github.event_name == 'pull_request_target'
+      github.event_name == 'pull_request'
       && github.event.pull_request.user.login == 'renovate[bot]'
       && github.event.sender.login == 'renovate[bot]'
       && github.event.pull_request.head.repo.full_name == github.repository
