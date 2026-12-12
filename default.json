@@ -70,7 +70,9 @@
     "description": [
       "Weekly lock file refresh (Renovate's default schedule, before 4am on Monday), auto-merged when green,",
       "as in MarcelRoozekrans/renovate-config. Without it, transitive dependencies in lock files only move",
-      "when a direct dependency is bumped. A refresh changes no dependency ranges, only resolved versions."
+      "when a direct dependency is bumped. A refresh changes no dependency ranges, only resolved versions, so",
+      "it stays within each range's major as long as no manifest uses a range that admits a new major (*,",
+      "latest, >=, ||, 1.x-style). None did on 2026-12-12; do not add one, or this auto-merge can move a major."
     ],
     "enabled": true,
     "automerge": true
