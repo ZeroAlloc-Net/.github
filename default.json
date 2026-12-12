@@ -70,13 +70,18 @@
     "description": [
       "Weekly lock file refresh (Renovate's default schedule, before 4am on Monday), auto-merged when green,",
       "as in MarcelRoozekrans/renovate-config. Without it, transitive dependencies in lock files only move",
-      "when a direct dependency is bumped. A refresh changes no dependency ranges, only resolved versions, so",
-      "it stays within each range's major as long as no manifest uses a range that admits a new major (*,",
-      "latest, >=, ||, 1.x-style). None did on 2026-12-12; do not add one, or this auto-merge can move a major."
+      "when a direct dependency is bumped. A refresh changes no manifest range: direct dependencies stay",
+      "within theirs, and a transitive dependency moves only as far as its parents' ranges allow, which can",
+      "include a new major when a parent's in-range release raises its own range. The required checks are",
+      "the gate, as for a minor bump that does the same. minimumReleaseAgePackageManagerSync below hands the",
+      "three-day minimumReleaseAge to the package manager (npm --before, pnpm minimum-release-age), so a",
+      "refresh resolves no release younger than that, transitive ones included. Without it the branch has no",
+      "release timestamps and its renovate/stability-days check stays pending, so it would never merge."
     ],
     "enabled": true,
     "automerge": true
   },
+  "minimumReleaseAgePackageManagerSync": true,
   "packageRules": [
     {
       "description": "Auto-merge non-major updates once required checks are green, as github>MarcelRoozekrans/renovate-config does. Majors stay manual. platformAutomerge is on, so GitHub's native auto-merge does the merge and waits for every required check on the Main ruleset. The one required approval comes from each repo's renovate-approve workflow, which approves only a renovate[bot] PR that has native auto-merge enabled. Renovate merging itself through a ruleset bypass skipped the required checks too: MarcelRoozekrans/Rag.NET#852 merged with them missing. See MarcelRoozekrans/Rag.NET#951.",
